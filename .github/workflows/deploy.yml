@@ -18,15 +18,28 @@ jobs:
           python-version: "3.12"
       - run: python -m py_compile lambda/handler.py
       - uses: hashicorp/setup-terraform@v3
-      - run: terraform -chdir=terraform fmt -check || true
+      - run: terraform -chdir=terraform fmt -check
       - run: terraform -chdir=terraform init -backend=false
       - run: terraform -chdir=terraform validate
+      - name: Check AWS deploy configuration
+        id: aws
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -n "$AWS_DEPLOY_ROLE_ARN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping AWS deploy: AWS_DEPLOY_ROLE_ARN secret is not configured or this is not the main branch."
+          fi
       - name: Configure AWS credentials (OIDC)
-        if: github.ref == 'refs/heads/main'
+        if: steps.aws.outputs.enabled == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - name: Terraform apply
-        if: github.ref == 'refs/heads/main'
-        run: terraform -chdir=terraform apply -auto-approve -var="alert_email=${{ secrets.ALERT_EMAIL }}"
+        if: steps.aws.outputs.enabled == 'true'
+        run: |
+          terraform -chdir=terraform init
+          terraform -chdir=terraform apply -auto-approve
